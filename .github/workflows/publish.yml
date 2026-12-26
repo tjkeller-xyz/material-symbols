@@ -33,7 +33,7 @@ jobs:
       - name: Check that the first release is done
         if: env.DRY_RUN == 'false' && hashFiles('state/released.json') == ''
         run: |
-          echo "::error::Do the first release by hand, see README.md"
+          echo "::error::Do the first release by hand with scripts/bootstrap.py"
           exit 1
       - uses: actions/setup-python@v7
         with:

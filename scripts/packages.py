@@ -1,4 +1,4 @@
-"""Turns a source (see source.py) into the contents of the 84 packages."""
+"""Turns a source (see source.py) into the contents of the 21 packages."""
 
 import hashlib
 import json
@@ -20,18 +20,19 @@ LICENSE = Path(__file__).parent.parent / "LICENSE"
 class Axes(NamedTuple):
 	weight: int
 	grade: int
-	size: int
 
 	@property
 	def id(self):
-		return f"w{self.weight}-g{'n' if self.grade < 0 else ''}{abs(self.grade)}-o{self.size}"
+		return f"w{self.weight}-g{'n' if self.grade < 0 else ''}{abs(self.grade)}"
 
 	@property
 	def package(self):
 		return f"{SCOPE}/material-symbols-{self.id}"
 
 
-ALL_AXES = [Axes(*axes) for axes in product(range(100, 800, 100), (-25, 0, 200), (20, 24, 40, 48))]
+SIZES = (20, 24, 40, 48)
+# One package per weight and grade. npm only lets an account create about 25 new packages a day.
+ALL_AXES = [Axes(*axes) for axes in product(range(100, 800, 100), (-25, 0, 200))]
 BY_ID = {axes.id: axes for axes in ALL_AXES}
 
 
@@ -51,7 +52,7 @@ def manifest(source, axes):
 	return {
 		"weight": axes.weight,
 		"grade": axes.grade,
-		"opticalSize": axes.size,
+		"opticalSizes": SIZES,
 		"fonts": source["fonts"],
 		"icons": source["icons"],
 		"deprecated": source["deprecated"],
@@ -62,7 +63,7 @@ def package_json(axes, version):
 	return {
 		"name": axes.package,
 		"version": version,
-		"description": f"Material Symbols SVGs: weight {axes.weight}, grade {axes.grade}, optical size {axes.size}",
+		"description": f"Material Symbols SVGs: weight {axes.weight}, grade {axes.grade}, all optical sizes",
 		"license": "Apache-2.0",
 		"repository": {"type": "git", "url": f"git+https://github.com/{REPO}.git"},
 		"keywords": ["material-symbols", "material-design", "icons", "svg"],
@@ -77,17 +78,17 @@ def readme(source, axes):
 	)
 	return f"""# {axes.package}
 
-Static SVGs of [Material Symbols](https://fonts.google.com/icons) at weight {axes.weight}, grade {axes.grade}
-and optical size {axes.size}, in the outlined, rounded and sharp styles.
+Static SVGs of [Material Symbols](https://fonts.google.com/icons) at weight {axes.weight} and grade {axes.grade},
+in the outlined, rounded and sharp styles and at optical sizes 20, 24, 40 and 48.
 
 ```sh
 npm install {axes.package}
 ```
 
-- `{axes.package}/outlined/home.svg`
-- `{axes.package}/outlined/home-fill.svg` (filled)
+- `{axes.package}/24/outlined/home.svg`
+- `{axes.package}/24/outlined/home-fill.svg` (filled)
 
-Other weights, grades and optical sizes are separate packages with the same layout.
+The first folder is the optical size. Other weights and grades are separate packages with the same layout.
 Grade -25 is written `gn25`, as in `{axes._replace(grade=-25).package}`.
 
 `manifest.json` lists the font versions, Google's version of each icon and the deprecated names.
@@ -122,13 +123,13 @@ class Builder:
 		shutil.rmtree(folder, ignore_errors=True)
 		# Only SVGs count towards the hash, so a new font version alone is not a change
 		digest = hashlib.sha256()
-		for style in STYLES:
-			(folder / style).mkdir(parents=True)
+		for size, style in product(SIZES, STYLES):
+			(folder / str(size) / style).mkdir(parents=True)
 			for fill in (0, 1):
-				paths = self.fonts[style].paths(self.names, *axes, fill)
+				paths = self.fonts[style].paths(self.names, *axes, size, fill)
 				for name, path in zip(self.names, paths, strict=True):
-					file = f"{style}/{name}{'-fill' if fill else ''}.svg"
-					text = svg(path, axes.size)
+					file = f"{size}/{style}/{name}{'-fill' if fill else ''}.svg"
+					text = svg(path, size)
 					(folder / file).write_text(text)
 					digest.update(f"{file}\0{text}\0".encode())
 		shutil.copyfile(LICENSE, folder / "LICENSE")
@@ -140,13 +141,13 @@ class Builder:
 	def check(self, folder):
 		"""Checks what is on disk, not what build() meant to write"""
 		expected = {name + ending for name in self.names for ending in (".svg", "-fill.svg")}
-		for style in STYLES:
-			if {file.name for file in (folder / style).iterdir()} != expected:
-				raise ValueError(f"{folder}/{style} does not have exactly two files per icon")
-		size = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
-		if size >= MAX_BYTES:
-			raise ValueError(f"{folder} has {size} bytes, over the {MAX_BYTES} limit")
-		return size
+		for size, style in product(SIZES, STYLES):
+			if {file.name for file in (folder / str(size) / style).iterdir()} != expected:
+				raise ValueError(f"{folder}/{size}/{style} does not have exactly two files per icon")
+		total = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
+		if total >= MAX_BYTES:
+			raise ValueError(f"{folder} has {total} bytes, over the {MAX_BYTES} limit")
+		return total
 
 
 worker_builder = None

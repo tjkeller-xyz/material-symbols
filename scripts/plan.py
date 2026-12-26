@@ -1,4 +1,4 @@
-"""Builds and checks all 84 packages, then decides whether to release. Writes state/pending.json if so.
+"""Builds and checks all 21 packages, then decides whether to release. Writes state/pending.json if so.
 Usage: python scripts/plan.py [--version X.Y.Z]"""
 
 import argparse
@@ -6,7 +6,7 @@ import os
 import shutil
 import tempfile
 
-from packages import ALL_AXES, all_names, build_all
+from packages import ALL_AXES, SIZES, all_names, build_all
 from source import fetch_source
 from state import PENDING, RELEASED, next_version, read, write_pending
 
@@ -50,7 +50,7 @@ def main():
 			shutil.rmtree(result["folder"])
 			hashes[axes.id] = result["hash"]
 			sizes.append(result["bytes"])
-	say(f"Checked {len(ALL_AXES)} packages with {len(ALL_AXES) * 2} files per icon and style: "
+	say(f"Checked {len(ALL_AXES)} packages with {len(ALL_AXES) * len(SIZES) * 2} files per icon and style: "
 		f"{sum(sizes) / 1e6:.0f} MB in total, {max(sizes) / 1e6:.1f} MB at most")
 
 	released = read(RELEASED)

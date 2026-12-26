@@ -1,4 +1,4 @@
-"""Compares w400-g0-o48 with the latest @material-symbols/svg-400, which holds Google's own SVG files.
+"""Compares size 48 of w400-g0 with the latest @material-symbols/svg-400, which holds Google's own SVG files.
 Compares shapes, since the same outline can be written in many ways. Reports only, never fails a release.
 Usage: python scripts/compare.py"""
 
@@ -79,8 +79,8 @@ def main():
 			archive.extractall(folder, filter="data")
 		theirs = Path(folder) / "package"
 		say(f"Compared with @material-symbols/svg-400@{json.loads((theirs / 'package.json').read_text())['version']}")
-		result = Builder(source).build(BY_ID["w400-g0-o48"], "0.0.0", folder)
-		report(read_svgs(result["folder"]), read_svgs(theirs), source["deprecated"])
+		result = Builder(source).build(BY_ID["w400-g0"], "0.0.0", folder)
+		report(read_svgs(result["folder"] / "48"), read_svgs(theirs), source["deprecated"])
 
 
 if __name__ == "__main__":

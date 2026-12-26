@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 from packages import build_all
 from state import PENDING, finish_pending, read
@@ -18,11 +19,15 @@ from state import PENDING, finish_pending, read
 REGISTRY = os.environ.get("npm_config_registry", "https://registry.npmjs.org").rstrip("/")
 FIRST_WAIT = float(os.environ.get("RETRY_SECONDS", 30))
 RETRIES = 6
+UPLOADS = 6  # npm spends most of its time packing files, so run several at once
 TEMPORARY = re.compile(r"\bE429\b|\bE5\d\d\b|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|too many requests", re.I)
 
 
-def npm(*args, cwd=None):
-	"""Runs npm attached to the terminal, so it can ask for 2FA. Returns (succeeded, error text)."""
+def npm(*args, cwd=None, attached=True):
+	"""Runs npm and returns (succeeded, error text). When attached to the terminal it can ask for 2FA."""
+	if not attached:
+		result = subprocess.run(["npm", *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+		return result.returncode == 0, result.stderr
 	process = subprocess.Popen(["npm", *args], cwd=cwd, stderr=subprocess.PIPE, text=True)
 	errors = ""
 	for line in process.stderr:
@@ -31,16 +36,24 @@ def npm(*args, cwd=None):
 	return process.wait() == 0, errors
 
 
+def needs_2fa(errors):
+	return "EOTP" in errors
+
+
 def with_retries(what, attempt):
 	for tries in range(RETRIES + 1):
 		ok, errors = attempt()
 		if ok:
 			return
+		if needs_2fa(errors) and sys.stdin.isatty() and tries < RETRIES:
+			print(f"{what}: npm did not accept the 2FA, asking again", flush=True)
+			continue
 		if tries == RETRIES or not TEMPORARY.search(errors):
+			print(errors, file=sys.stderr)
 			raise SystemExit(f"{what} failed. It is safe to run this again")
-		wait = min(FIRST_WAIT * 2**tries, 900)
-		print(f"{what}: trying again in {wait:g} s", flush=True)
-		time.sleep(wait)
+		seconds = min(FIRST_WAIT * 2**tries, 900)
+		print(f"{what}: trying again in {seconds:g} s", flush=True)
+		time.sleep(seconds)
 
 
 def is_published(name, version):
@@ -63,7 +76,61 @@ def is_published(name, version):
 	return found
 
 
-def publish_pending(dry_run=False):
+def upload(axes, folder, version, dry_run, attached):
+	"""Publishes one package and deletes its folder. Returns False if npm wants 2FA and this is not attached."""
+	wants_2fa = False
+
+	def attempt():
+		nonlocal wants_2fa
+		# npm's own retries reuse the 2FA code, which only works once, and so hide the real error
+		ok, errors = npm("publish", "--ignore-scripts", "--loglevel=error", "--fetch-retries=0", *(["--dry-run"] if dry_run else []), cwd=folder, attached=attached)
+		wants_2fa = not attached and sys.stdin.isatty() and needs_2fa(errors)
+		# The lookup can be out of date, and a dropped connection can hide a success
+		return ok or wants_2fa or "previously published version" in errors, errors
+
+	with_retries(f"Publishing {axes.package}@{version}", attempt)
+	if wants_2fa:
+		return False
+	shutil.rmtree(folder)
+	print(f"{axes.package}@{version} {'tried' if dry_run else 'published'}", flush=True)
+	return True
+
+
+def upload_all(packages, version, dry_run):
+	"""Publishes several packages at once. On a terminal, one goes first by itself so npm can ask for 2FA,
+	and again whenever npm stops accepting it."""
+	packages = iter(packages)
+	again = []
+	count = 0
+	ask = sys.stdin.isatty() and not dry_run
+
+	def take():
+		return again.pop() if again else next(packages, None)
+
+	with ThreadPoolExecutor(UPLOADS) as pool:
+		running = {}
+		while True:
+			if ask and not running:
+				package = take()
+				if package:
+					upload(*package, version, dry_run, attached=True)
+					count += 1
+				ask = False
+			while not ask and len(running) < UPLOADS and (package := take()):
+				running[pool.submit(upload, *package, version, dry_run, attached=False)] = package
+			if not running:
+				return count
+			for future in wait(running, return_when=FIRST_COMPLETED).done:
+				package = running.pop(future)
+				if future.result():
+					count += 1
+				else:
+					again.append(package)
+					ask = True
+
+
+def publish_pending(dry_run=False, build_first=False):
+	"""With build_first, all packages are on disk (about 400 MB each) before npm first asks for 2FA"""
 	pending = read(PENDING)
 	if not pending:
 		raise SystemExit("There is nothing to publish. Run scripts/plan.py first")
@@ -75,19 +142,15 @@ def publish_pending(dry_run=False):
 		print(f"{axes.package}@{version} is already published", flush=True)
 		return False
 
-	count = 0
-	for axes, result in build_all(pending, version, "dist", wanted):
-		if result["hash"] != pending["hashes"][axes.id]:
-			raise SystemExit(f"{axes.package}: the build does not match the plan for {version}")
+	def packages():
+		for axes, result in build_all(pending, version, "dist", wanted):
+			if result["hash"] != pending["hashes"][axes.id]:
+				raise SystemExit(f"{axes.package}: the build does not match the plan for {version}")
+			if build_first:
+				print(f"Built {axes.id}", flush=True)
+			yield axes, result["folder"]
 
-		def publish():
-			ok, errors = npm("publish", "--ignore-scripts", "--loglevel=error", *(["--dry-run"] if dry_run else []), cwd=result["folder"])
-			# The lookup can be out of date, and a dropped connection can hide a success
-			return ok or "previously published version" in errors, errors
-
-		with_retries(f"Publishing {axes.package}@{version}", publish)
-		shutil.rmtree(result["folder"])
-		count += 1
+	count = upload_all(list(packages()) if build_first else packages(), version, dry_run)
 	print(f"{'Tried' if dry_run else 'Published'} {count} packages at {version}")
 
 

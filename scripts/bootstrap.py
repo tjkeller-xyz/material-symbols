@@ -1,5 +1,5 @@
 """Run once by the owner after `npm login`: publishes every package for the first time, then sets up
-trusted publishing. Safe to rerun if it stops. See "First release" in README.md."""
+trusted publishing. Safe to rerun if it stops, but after a 429 error wait 24 hours: npm limits new packages."""
 
 import json
 import time
@@ -23,7 +23,8 @@ def main():
 	if input('Type "publish" to continue: ').strip() != "publish":
 		raise SystemExit("Stopped, nothing was done")
 	if pending:
-		publish_pending()
+		print("Building first, which takes a few minutes. npm asks for 2FA after that.", flush=True)
+		publish_pending(build_first=True)
 		finish_pending()
 
 	done = json.loads(DONE.read_text()) if DONE.exists() else []
@@ -40,7 +41,9 @@ def main():
 		DONE.parent.mkdir(exist_ok=True)
 		DONE.write_text(json.dumps(done))
 		time.sleep(2)  # npm's advice when doing this for many packages
-	print("Done. Now follow the remaining steps in README.md. The workflow must publish within 2 days.")
+	print(f"""Done. Two steps are left:
+1. Commit state/released.json, tag the release and push both.
+2. Within 2 days, run the {WORKFLOW} workflow with dry_run off and a new version. Otherwise npm drops the trust setup.""")
 
 
 if __name__ == "__main__":
