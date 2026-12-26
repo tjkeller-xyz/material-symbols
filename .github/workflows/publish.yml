@@ -1,0 +1,80 @@
+name: publish
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check everything, but publish nothing
+        type: boolean
+        default: true
+      version:
+        description: Release this version even if no icon changed (needed for majors and the first CI release)
+        type: string
+
+# Never cancel a release halfway
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write # commit state/ and the release tag
+  id-token: write # npm trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      DRY_RUN: ${{ inputs.dry_run || false }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the first release is done
+        if: env.DRY_RUN == 'false' && hashFiles('state/released.json') == ''
+        run: |
+          echo "::error::Do the first release by hand, see README.md"
+          exit 1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover tests
+
+      - name: Build and check all packages
+        id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python scripts/plan.py --version "$VERSION"
+      - name: Compare with svg-400
+        if: steps.plan.outputs.version != ''
+        continue-on-error: true
+        run: python scripts/compare.py
+
+      - name: Record the release that is starting
+        if: steps.plan.outputs.version != '' && env.DRY_RUN == 'false'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add state
+          git diff --cached --quiet || git commit --quiet -m "Start release $VERSION"
+          git push
+      - name: Publish
+        if: steps.plan.outputs.version != ''
+        run: python scripts/publish.py ${{ env.DRY_RUN == 'true' && '--dry-run' || '' }}
+      - name: Tag the release
+        if: steps.plan.outputs.version != '' && env.DRY_RUN == 'false'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          git add state
+          git commit --quiet -m "Release $VERSION"
+          git tag "v$VERSION"
+          git push --atomic origin HEAD "v$VERSION"
