@@ -1,19 +1,22 @@
 # material-symbols
 
 Publishes static SVGs of every [Material Symbols](https://fonts.google.com/icons) variation to npm:
-one package for each weight and grade, 21 in total.
+one package for each weight, grade and style, 63 in total.
 
-    @tjkeller/material-symbols-w400-g0
-    @tjkeller/material-symbols-w400-gn25     (grade -25)
+    @tjkeller/material-symbols-w400-g0-outlined
+    @tjkeller/material-symbols-w400-gn25-outlined     (grade -25)
 
 | Axis | Values |
 |---|---|
 | weight | 100, 200, 300, 400, 500, 600, 700 |
 | grade | -25, 0, 200 |
+| style | outlined, rounded, sharp |
 | optical size | 20, 24, 40, 48 |
 
-Each package has `{20,24,40,48}/{outlined,rounded,sharp}/<icon>.svg` and `<icon>-fill.svg`, where the first folder is
-the optical size. Its `manifest.json` has the font versions, icon versions and deprecated names.
+Each package has `{20,24,40,48}/<icon>.svg` and `<icon>-fill.svg`, where the folder is the optical size.
+Its `manifest.json` has the font version, icon versions and deprecated names.
+
+The split keeps each package under npm's limit of about 65,000 files, with room for about 3,700 more icons.
 
 ## How it works
 
@@ -22,7 +25,7 @@ repo, because many of its SVGs are years behind what Google serves (185 icons on
 
 Every day the [workflow](.github/workflows/publish.yml):
 
-1. runs `scripts/plan.py`, which gets the fonts and icon list, then builds and checks all 21 packages
+1. runs `scripts/plan.py`, which gets the fonts and icon list, then builds and checks all 63 packages
 2. compares the SVGs with the last release, and stops if nothing changed
 3. runs `scripts/compare.py`, which reports differences from `@material-symbols/svg-400`
 4. commits `state/pending.json`, which pins the fonts and icon list for this release
@@ -51,7 +54,7 @@ Needs Python 3.12+, and Node with npm 11.15+ for publishing.
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt
 python -m unittest discover tests
-python scripts/build.py w400-g0    # writes dist/w400-g0
+python scripts/build.py w400-g0-outlined    # writes dist/w400-g0-outlined
 ```
 
 ## License

@@ -1,5 +1,5 @@
 """Builds packages into dist/ for a look at the output. Publishes nothing.
-Usage: python scripts/build.py w400-g0 [more ids]"""
+Usage: python scripts/build.py w400-g0-outlined [more ids]"""
 
 import sys
 

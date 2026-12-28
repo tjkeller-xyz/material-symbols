@@ -1,4 +1,4 @@
-"""Builds and checks all 21 packages, then decides whether to release. Writes state/pending.json if so.
+"""Builds and checks all 63 packages, then decides whether to release. Writes state/pending.json if so.
 Usage: python scripts/plan.py [--version X.Y.Z]"""
 
 import argparse
@@ -50,7 +50,7 @@ def main():
 			shutil.rmtree(result["folder"])
 			hashes[axes.id] = result["hash"]
 			sizes.append(result["bytes"])
-	say(f"Checked {len(ALL_AXES)} packages with {len(ALL_AXES) * len(SIZES) * 2} files per icon and style: "
+	say(f"Checked {len(ALL_AXES)} packages with {len(ALL_AXES) * len(SIZES) * 2} files per icon: "
 		f"{sum(sizes) / 1e6:.0f} MB in total, {max(sizes) / 1e6:.1f} MB at most")
 
 	released = read(RELEASED)

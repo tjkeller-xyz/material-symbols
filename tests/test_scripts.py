@@ -25,9 +25,9 @@ def draw(*segments):
 
 class Packages(unittest.TestCase):
 	def test_ids(self):
-		self.assertEqual(len(BY_ID), 21)
-		self.assertEqual(ALL_AXES[0].id, "w100-gn25")
-		self.assertEqual(BY_ID["w400-g0"].package, "@tjkeller/material-symbols-w400-g0")
+		self.assertEqual(len(BY_ID), 63)
+		self.assertEqual(ALL_AXES[0].id, "w100-gn25-outlined")
+		self.assertEqual(BY_ID["w400-g0-sharp"].package, "@tjkeller/material-symbols-w400-g0-sharp")
 
 
 class Versions(unittest.TestCase):

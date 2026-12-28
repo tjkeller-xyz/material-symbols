@@ -1,4 +1,4 @@
-"""Compares size 48 of w400-g0 with the latest @material-symbols/svg-400, which holds Google's own SVG files.
+"""Compares size 48 of w400-g0-* with the latest @material-symbols/svg-400, which holds Google's own SVG files.
 Compares shapes, since the same outline can be written in many ways. Reports only, never fails a release.
 Usage: python scripts/compare.py"""
 
@@ -57,8 +57,8 @@ def icon(file):
 	return Path(file).stem.removesuffix("-fill")
 
 
-def read_svgs(folder):
-	return {f"{style}/{file.name}": file.read_text() for style in STYLES for file in (Path(folder) / style).iterdir()}
+def read_svgs(folders):
+	return {f"{style}/{file.name}": file.read_text() for style, folder in folders.items() for file in Path(folder).iterdir()}
 
 
 def report(ours, theirs, deprecated=()):
@@ -79,8 +79,9 @@ def main():
 			archive.extractall(folder, filter="data")
 		theirs = Path(folder) / "package"
 		say(f"Compared with @material-symbols/svg-400@{json.loads((theirs / 'package.json').read_text())['version']}")
-		result = Builder(source).build(BY_ID["w400-g0"], "0.0.0", folder)
-		report(read_svgs(result["folder"] / "48"), read_svgs(theirs), source["deprecated"])
+		builder = Builder(source)
+		ours = {style: builder.build(BY_ID[f"w400-g0-{style}"], "0.0.0", folder)["folder"] / "48" for style in STYLES}
+		report(read_svgs(ours), read_svgs({style: theirs / style for style in STYLES}), source["deprecated"])
 
 
 if __name__ == "__main__":

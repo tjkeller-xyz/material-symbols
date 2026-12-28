@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-from packages import build_all
+from packages import ALL_AXES, build_all
 from state import PENDING, finish_pending, read
 
 REGISTRY = os.environ.get("npm_config_registry", "https://registry.npmjs.org").rstrip("/")
@@ -56,16 +56,15 @@ def with_retries(what, attempt):
 		time.sleep(seconds)
 
 
-def is_published(name, version):
-	found = False
+def look_up_package(name):
+	"""What npm knows about a package, or {} if it does not exist"""
+	found = {}
 
 	def look_up():
 		nonlocal found
-		request = urllib.request.Request(
-			f"{REGISTRY}/{name.replace('/', '%2f')}", headers={"Accept": "application/vnd.npm.install-v1+json"})
 		try:
-			with urllib.request.urlopen(request, timeout=60) as response:
-				found = version in json.load(response)["versions"]
+			with urllib.request.urlopen(f"{REGISTRY}/{name.replace('/', '%2f')}", timeout=60) as response:
+				found = json.load(response)
 		except urllib.error.HTTPError as error:
 			return error.code == 404, f"E{error.code}"
 		except OSError as error:
@@ -129,21 +128,22 @@ def upload_all(packages, version, dry_run):
 					ask = True
 
 
-def publish_pending(dry_run=False, build_first=False):
-	"""With build_first, all packages are on disk (about 400 MB each) before npm first asks for 2FA"""
+def publish_pending(dry_run=False, build_first=False, limit=None):
+	"""With build_first, all packages are on disk (about 140 MB each) before npm first asks for 2FA.
+	Each stays in dist/ until it is published, so a rerun does not build it again.
+	Publishes at most `limit` packages, and returns how many are left."""
 	pending = read(PENDING)
 	if not pending:
 		raise SystemExit("There is nothing to publish. Run scripts/plan.py first")
 	version = pending["version"]
 
-	def wanted(axes):
-		if dry_run or not is_published(axes.package, version):
-			return True
-		print(f"{axes.package}@{version} is already published", flush=True)
-		return False
+	todo = [axes for axes in ALL_AXES if dry_run or version not in look_up_package(axes.package).get("versions", {})]
+	if len(todo) < len(ALL_AXES):
+		print(f"{len(ALL_AXES) - len(todo)} packages are already published at {version}", flush=True)
+	now = todo[:limit]
 
 	def packages():
-		for axes, result in build_all(pending, version, "dist", wanted):
+		for axes, result in build_all(pending, version, "dist", now.__contains__, pending["hashes"]):
 			if result["hash"] != pending["hashes"][axes.id]:
 				raise SystemExit(f"{axes.package}: the build does not match the plan for {version}")
 			if build_first:
@@ -152,6 +152,7 @@ def publish_pending(dry_run=False, build_first=False):
 
 	count = upload_all(list(packages()) if build_first else packages(), version, dry_run)
 	print(f"{'Tried' if dry_run else 'Published'} {count} packages at {version}")
+	return len(todo) - count
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Turns a source (see source.py) into the contents of the 21 packages."""
+"""Turns a source (see source.py) into the contents of the 63 packages."""
 
 import hashlib
 import json
@@ -14,16 +14,18 @@ from source import STYLES, load_font
 SCOPE = "@tjkeller"
 REPO = "tjkeller-xyz/material-symbols"
 MAX_BYTES = 150_000_000  # jsDelivr's limit
+MAX_FILES = 64_900  # npm refuses more than about 65,000 ("Too many files"), but does not document the exact limit
 LICENSE = Path(__file__).parent.parent / "LICENSE"
 
 
 class Axes(NamedTuple):
 	weight: int
 	grade: int
+	style: str
 
 	@property
 	def id(self):
-		return f"w{self.weight}-g{'n' if self.grade < 0 else ''}{abs(self.grade)}"
+		return f"w{self.weight}-g{'n' if self.grade < 0 else ''}{abs(self.grade)}-{self.style}"
 
 	@property
 	def package(self):
@@ -31,8 +33,7 @@ class Axes(NamedTuple):
 
 
 SIZES = (20, 24, 40, 48)
-# One package per weight and grade. npm only lets an account create about 25 new packages a day.
-ALL_AXES = [Axes(*axes) for axes in product(range(100, 800, 100), (-25, 0, 200))]
+ALL_AXES = [Axes(*axes) for axes in product(range(100, 800, 100), (-25, 0, 200), STYLES)]
 BY_ID = {axes.id: axes for axes in ALL_AXES}
 
 
@@ -52,8 +53,9 @@ def manifest(source, axes):
 	return {
 		"weight": axes.weight,
 		"grade": axes.grade,
+		"style": axes.style,
 		"opticalSizes": SIZES,
-		"fonts": source["fonts"],
+		"font": source["fonts"][axes.style],
 		"icons": source["icons"],
 		"deprecated": source["deprecated"],
 	}
@@ -63,7 +65,7 @@ def package_json(axes, version):
 	return {
 		"name": axes.package,
 		"version": version,
-		"description": f"Material Symbols SVGs: weight {axes.weight}, grade {axes.grade}, all optical sizes",
+		"description": f"Material Symbols SVGs: {axes.style}, weight {axes.weight}, grade {axes.grade}, all optical sizes",
 		"license": "Apache-2.0",
 		"repository": {"type": "git", "url": f"git+https://github.com/{REPO}.git"},
 		"keywords": ["material-symbols", "material-design", "icons", "svg"],
@@ -78,20 +80,20 @@ def readme(source, axes):
 	)
 	return f"""# {axes.package}
 
-Static SVGs of [Material Symbols](https://fonts.google.com/icons) at weight {axes.weight} and grade {axes.grade},
-in the outlined, rounded and sharp styles and at optical sizes 20, 24, 40 and 48.
+Static SVGs of [Material Symbols](https://fonts.google.com/icons) in the {axes.style} style, at weight {axes.weight},
+grade {axes.grade} and optical sizes 20, 24, 40 and 48.
 
 ```sh
 npm install {axes.package}
 ```
 
-- `{axes.package}/24/outlined/home.svg`
-- `{axes.package}/24/outlined/home-fill.svg` (filled)
+- `{axes.package}/24/home.svg`
+- `{axes.package}/24/home-fill.svg` (filled)
 
-The first folder is the optical size. Other weights and grades are separate packages with the same layout.
+The folder is the optical size. Other styles, weights and grades are separate packages with the same layout.
 Grade -25 is written `gn25`, as in `{axes._replace(grade=-25).package}`.
 
-`manifest.json` lists the font versions, Google's version of each icon and the deprecated names.
+`manifest.json` lists the font version, Google's version of each icon and the deprecated names.
 
 ## Deprecated names
 
@@ -117,34 +119,54 @@ class Builder:
 		self.names = all_names(source)
 		self.fonts = {style: load_font(source["fonts"][style]) for style in STYLES}
 
-	def build(self, axes, version, out):
-		"""Writes one package to <out>/<id> and returns its path, size and SVG hash"""
+	def build(self, axes, version, out, expected_hash=None):
+		"""Writes one package to <out>/<id> and returns its path, size and SVG hash.
+		SVGs left there by an earlier run are kept if they match expected_hash."""
 		folder = Path(out) / axes.id
-		shutil.rmtree(folder, ignore_errors=True)
-		# Only SVGs count towards the hash, so a new font version alone is not a change
-		digest = hashlib.sha256()
-		for size, style in product(SIZES, STYLES):
-			(folder / str(size) / style).mkdir(parents=True)
-			for fill in (0, 1):
-				paths = self.fonts[style].paths(self.names, *axes, size, fill)
-				for name, path in zip(self.names, paths, strict=True):
-					file = f"{size}/{style}/{name}{'-fill' if fill else ''}.svg"
-					text = svg(path, size)
-					(folder / file).write_text(text)
-					digest.update(f"{file}\0{text}\0".encode())
+		svg_hash = expected_hash and self.svg_hash(folder)
+		if not svg_hash or svg_hash != expected_hash:
+			shutil.rmtree(folder, ignore_errors=True)
+			self.write_svgs(axes, folder)
+			svg_hash = self.svg_hash(folder)
 		shutil.copyfile(LICENSE, folder / "LICENSE")
 		(folder / "README.md").write_text(readme(self.source, axes))
 		(folder / "manifest.json").write_text(to_json(manifest(self.source, axes)))
 		(folder / "package.json").write_text(to_json(package_json(axes, version)))
-		return {"folder": folder, "bytes": self.check(folder), "hash": digest.hexdigest()}
+		return {"folder": folder, "bytes": self.check(folder), "hash": svg_hash}
+
+	def svg_files(self):
+		return [f"{size}/{name}{ending}.svg" for size, ending in product(SIZES, ("", "-fill")) for name in self.names]
+
+	def svg_hash(self, folder):
+		"""Hashes the SVGs on disk, or returns None if any are missing or extra.
+		Only SVGs count, so a new font version alone is not a change."""
+		files = self.svg_files()
+		if {file.relative_to(folder).as_posix() for file in folder.rglob("*.svg")} != set(files):
+			return None
+		digest = hashlib.sha256()
+		for file in files:
+			digest.update(f"{file}\0".encode() + (folder / file).read_bytes() + b"\0")
+		return digest.hexdigest()
+
+	def write_svgs(self, axes, folder):
+		for size in SIZES:
+			(folder / str(size)).mkdir(parents=True)
+			for fill in (0, 1):
+				paths = self.fonts[axes.style].paths(self.names, axes.weight, axes.grade, size, fill)
+				for name, path in zip(self.names, paths, strict=True):
+					file = f"{size}/{name}{'-fill' if fill else ''}.svg"
+					(folder / file).write_text(svg(path, size))
 
 	def check(self, folder):
 		"""Checks what is on disk, not what build() meant to write"""
 		expected = {name + ending for name in self.names for ending in (".svg", "-fill.svg")}
-		for size, style in product(SIZES, STYLES):
-			if {file.name for file in (folder / str(size) / style).iterdir()} != expected:
-				raise ValueError(f"{folder}/{size}/{style} does not have exactly two files per icon")
-		total = sum(file.stat().st_size for file in folder.rglob("*") if file.is_file())
+		for size in SIZES:
+			if {file.name for file in (folder / str(size)).iterdir()} != expected:
+				raise ValueError(f"{folder}/{size} does not have exactly two files per icon")
+		files = [file.stat().st_size for file in folder.rglob("*") if file.is_file()]
+		if len(files) > MAX_FILES:
+			raise ValueError(f"{folder} has {len(files)} files, over the {MAX_FILES} limit")
+		total = sum(files)
 		if total >= MAX_BYTES:
 			raise ValueError(f"{folder} has {total} bytes, over the {MAX_BYTES} limit")
 		return total
@@ -158,12 +180,13 @@ def _start_worker(source):
 	worker_builder = Builder(source)
 
 
-def _build(axes, version, out):
-	return worker_builder.build(axes, version, out)
+def _build(*args):
+	return worker_builder.build(*args)
 
 
-def build_all(source, version, out, wanted=lambda axes: True):
+def build_all(source, version, out, wanted=lambda axes: True, hashes={}):
 	"""Yields (axes, result) in order, building a few packages ahead to save time but not fill the disk.
+	Packages already in <out> are reused if they match their hash in hashes.
 	The caller deletes result["folder"] when done with it."""
 	workers = os.cpu_count() or 1
 	waiting = [axes for axes in ALL_AXES if wanted(axes)]
@@ -173,7 +196,7 @@ def build_all(source, version, out, wanted=lambda axes: True):
 			while waiting or building:
 				while waiting and len(building) < workers + 1:
 					axes = waiting.pop(0)
-					building.append((axes, pool.submit(_build, axes, version, out)))
+					building.append((axes, pool.submit(_build, axes, version, out, hashes.get(axes.id))))
 				axes, future = building.pop(0)
 				yield axes, future.result()
 		finally:
