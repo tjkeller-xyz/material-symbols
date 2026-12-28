@@ -33,7 +33,8 @@ class Axes(NamedTuple):
 
 
 SIZES = (20, 24, 40, 48)
-ALL_AXES = [Axes(*axes) for axes in product(range(100, 800, 100), (-25, 0, 200), STYLES)]
+WEIGHTS = (400, 100, 200, 300, 500, 600, 700)  # in publishing order, the default weight first
+ALL_AXES = [Axes(*axes) for axes in product(WEIGHTS, (-25, 0, 200), STYLES)]
 BY_ID = {axes.id: axes for axes in ALL_AXES}
 
 
