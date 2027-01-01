@@ -29,9 +29,14 @@ Every day the [workflow](.github/workflows/publish.yml):
 2. compares the SVGs with the last release, and stops if nothing changed
 3. runs `scripts/compare.py`, which reports differences from `@material-symbols/svg-400`
 4. commits `state/pending.json`, which pins the fonts and icon list for this release
-5. runs `scripts/publish.py`, then commits `state/released.json` and tags the release
+5. runs `scripts/publish.py`, which uploads the packages and waits until npm shows them all
+6. commits `state/released.json` and tags the release
 
-If publishing fails halfway, the next run finishes the same release before starting another.
+npm can take an hour to show a package it has accepted. After 90 minutes the script uploads missing ones again,
+and after another 90 the run fails.
+
+If publishing fails halfway, the next run finishes the same release before starting another. If npm never shows a
+package, rename `state/pending.json` to `state/released.json` and commit it, then run the workflow with a new version.
 
 Icons in the font that Google does not list are published as deprecated names. A replacement is named
 only if its outline is identical.

@@ -2,9 +2,11 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
 
+import publish
 from compare import same_shape
 from font import PathPen
 from packages import ALL_AXES, BY_ID, svg
@@ -58,6 +60,30 @@ class Versions(unittest.TestCase):
 		released = {"version": "0.1.0", **source(*map(str, range(100))), "hashes": {}}
 		with self.assertRaises(ValueError):
 			next_version(released, source("1"), {})
+
+
+class Finishing(unittest.TestCase):
+	def finish(self, stuck, upload_helps):
+		"""Returns how often finish() uploaded again and ended the release"""
+		stuck = {BY_ID[name].package for name in stuck}
+		again = mock.Mock(side_effect=lambda: upload_helps and stuck.clear())
+		with (mock.patch.multiple(publish, LIVE_WAIT=0, publish_pending=again, finish_pending=mock.DEFAULT) as mocks,
+			mock.patch.object(publish, "look_up_package", lambda name, version: {} if name in stuck else {"version": version}),
+			mock.patch("builtins.print")):
+			try:
+				publish.finish("1.2.3")
+			except SystemExit as error:
+				self.assertIn("w400-g0-sharp", str(error))
+			return again.call_count, mocks["finish_pending"].call_count
+
+	def test_all_live(self):
+		self.assertEqual(self.finish([], False), (0, 1))
+
+	def test_missing_package_is_uploaded_again(self):
+		self.assertEqual(self.finish(["w400-g0-sharp"], True), (1, 1))
+
+	def test_release_stays_open_if_a_package_never_shows(self):
+		self.assertEqual(self.finish(["w400-g0-sharp"], False), (1, 0))
 
 
 class Paths(unittest.TestCase):

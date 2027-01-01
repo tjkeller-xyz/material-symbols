@@ -19,6 +19,7 @@ from state import PENDING, finish_pending, read
 REGISTRY = os.environ.get("npm_config_registry", "https://registry.npmjs.org").rstrip("/")
 FIRST_WAIT = float(os.environ.get("RETRY_SECONDS", 30))
 RETRIES = 6
+LIVE_WAIT = float(os.environ.get("LIVE_SECONDS", 90 * 60))  # npm mostly takes 20 minutes, but has taken 55
 UPLOADS = 6  # npm spends most of its time packing files, so run several at once
 TEMPORARY = re.compile(r"\bE429\b|\bE5\d\d\b|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EAI_AGAIN|too many requests", re.I)
 
@@ -56,14 +57,14 @@ def with_retries(what, attempt):
 		time.sleep(seconds)
 
 
-def look_up_package(name):
-	"""What npm knows about a package, or {} if it does not exist"""
+def look_up_package(name, version=""):
+	"""What npm knows about a package or one version of it, or {} if it does not exist"""
 	found = {}
 
 	def look_up():
 		nonlocal found
 		try:
-			with urllib.request.urlopen(f"{REGISTRY}/{name.replace('/', '%2f')}", timeout=60) as response:
+			with urllib.request.urlopen(f"{REGISTRY}/{name.replace('/', '%2f')}/{version}".rstrip("/"), timeout=60) as response:
 				found = json.load(response)
 		except urllib.error.HTTPError as error:
 			return error.code == 404, f"E{error.code}"
@@ -155,10 +156,33 @@ def publish_pending(dry_run=False, build_first=False, limit=None):
 	return len(todo) - count
 
 
+def wait_until_live(version):
+	"""npm accepts an upload before people can install it. Returns the packages that are still not there at the end."""
+	missing = ALL_AXES
+	deadline = time.monotonic() + LIVE_WAIT
+	while True:
+		missing = [axes for axes in missing if not look_up_package(axes.package, version)]
+		print(f"{len(ALL_AXES) - len(missing)} of {len(ALL_AXES)} packages are live at {version}", flush=True)
+		if not missing or time.monotonic() >= deadline:
+			return missing
+		time.sleep(min(60, LIVE_WAIT / 10))
+
+
+def finish(version):
+	"""Ends the release once every package is live. Uploads missing ones again, once. If that does not help the
+	release stays pending, so the next run tries again."""
+	if wait_until_live(version):
+		print("Uploading the missing packages again", flush=True)
+		publish_pending()
+		if missing := wait_until_live(version):
+			raise SystemExit(f"npm accepted these but does not show {version}: {' '.join(axes.id for axes in missing)}")
+	finish_pending()
+
+
 if __name__ == "__main__":
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--dry-run", action="store_true")
 	dry_run = parser.parse_args().dry_run
 	publish_pending(dry_run)
 	if not dry_run:
-		finish_pending()
+		finish(read(PENDING)["version"])
